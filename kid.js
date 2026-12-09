@@ -1,4 +1,9 @@
-/* 小豬銀行 v3 孩子主畫面。帳本規則全在 vault-local.js，這裡只負責畫面與動畫。 */
+/* 小豬銀行 v4 孩子主畫面。帳本規則全在 vault-local.js，這裡只負責畫面與動畫。
+   效能守則：
+   - 所有慶祝特效（飛幣、彩帶、愛心、+N 飄字）走同一個 canvas、同一個 rAF 迴圈，不生 DOM。
+   - 不用強制重排（offsetWidth）重觸發動畫；元素動畫用 Web Animations API。
+   - 音效用 WebAudio 預先解碼，不在動畫中 new Audio()。
+   - 慶祝期間 body.celebrating 暫停環境動畫；數字滾動節流更新。 */
 (function () {
   "use strict";
   const $ = function (id) { return document.getElementById(id); };
@@ -8,12 +13,13 @@
   const pigWrap = $("pig-wrap");
   const claimBtn = $("claim");
   const claimText = $("claim-text");
+  const claimAmt = $("claim-amt");
   const claimCount = $("claim-count");
   const waitCard = $("wait-card");
   const waitClock = $("wait-clock");
   const fx = $("fx");
-  const tray = $("tray");
   const perk = $("perk");
+  const perkAmt = $("perk-amt");
   const cloudDot = $("cloud-dot");
   const SAY_HAPPY = ["好飽～", "謝謝你！", "存起來囉", "噗噗！", "我變胖了"];
   const SAY_POKE = ["嘿嘿", "好癢！", "噗～", "要存錢喔", "今天好嗎？"];
@@ -37,25 +43,6 @@
     });
   }
   function msgOf(x, fallback) { return (x && x.j && x.j.message) || fallback; }
-  function buzz(ms) { if (!cool("buzz", 60)) return; try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
-  const sounds = {};
-  function play(name) {
-    if (!cool("snd:" + name, 70)) return;
-    try {
-      const pool = sounds[name] || (sounds[name] = []);
-      let a = pool.find(function (s) { return s.paused || s.ended; });
-      if (!a) {
-        if (pool.length > 5) return;
-        a = new Audio("./sounds/" + name + ".wav");
-        pool.push(a);
-      }
-      a.currentTime = 0;
-      a.volume = 0.7;
-      const p = a.play();
-      if (p && p.catch) p.catch(function () {});
-    } catch (e) {}
-  }
-  /* 連點防護：同一個效果在冷卻時間內只跑一次 */
   const lastRun = Object.create(null);
   function cool(name, ms) {
     const t = performance.now();
@@ -63,10 +50,81 @@
     lastRun[name] = t;
     return true;
   }
-  function retrigger(el, cls) {
-    el.classList.remove(cls);
-    void el.offsetWidth;
-    el.classList.add(cls);
+  function buzz(ms) { if (!cool("buzz", 60)) return; try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+  /* ---------- 音效：WebAudio 預解碼 ---------- */
+  const sound = (function () {
+    let ctx = null;
+    const bufs = {};
+    const MIN_GAP = { coin: 70, tick: 60 };
+    function ensure() {
+      if (ctx) return ctx;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        ctx = new AC();
+        ["coin", "tick"].forEach(function (name) {
+          fetch("./sounds/" + name + ".wav")
+            .then(function (r) { return r.arrayBuffer(); })
+            .then(function (ab) { return ctx.decodeAudioData(ab); })
+            .then(function (buf) { bufs[name] = buf; })
+            .catch(function () {});
+        });
+      } catch (e) { ctx = null; }
+      return ctx;
+    }
+    // iOS 要在使用者手勢裡解鎖
+    function unlock() {
+      const c = ensure();
+      if (c && c.state === "suspended") c.resume().catch(function () {});
+    }
+    document.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+    function play(name, rate) {
+      const c = ensure();
+      if (!c || !bufs[name]) return;
+      if (!cool("snd:" + name, MIN_GAP[name] || 70)) return;
+      try {
+        const src = c.createBufferSource();
+        src.buffer = bufs[name];
+        if (rate) src.playbackRate.value = rate;
+        const g = c.createGain();
+        g.gain.value = 0.7;
+        src.connect(g); g.connect(c.destination);
+        src.start();
+      } catch (e) {}
+    }
+    return { play: play };
+  })();
+  function play(name, rate) { sound.play(name, rate); }
+
+  /* ---------- 元素動畫（不強制重排） ---------- */
+  const SPRING = "cubic-bezier(.34,1.56,.64,1)";
+  function animOnce(el, frames, opts) {
+    if (reduced || !el || !el.animate) return;
+    try { el.animate(frames, opts); } catch (e) {}
+  }
+  function pigJiggle() {
+    if (!cool("pigAnim", 180)) return;
+    animOnce(pig, [
+      { transform: "scale(1,1)" }, { transform: "scale(1.14,.86)" },
+      { transform: "scale(.92,1.1) translateY(-12px)" }, { transform: "scale(1.05,.96)" }, { transform: "scale(1,1)" },
+    ], { duration: 650, easing: SPRING });
+  }
+  function pigEat() {
+    if (!cool("pigAnim", 120)) return;
+    animOnce(pig, [{ transform: "scale(1,1)" }, { transform: "scale(1.1,.9)" }, { transform: "scale(1,1)" }], { duration: 360, easing: "ease" });
+  }
+  function pigSad() {
+    animOnce(pig, [
+      { transform: "rotate(0)" }, { transform: "rotate(-5deg)" }, { transform: "rotate(5deg)" }, { transform: "rotate(0)" },
+    ], { duration: 900, easing: "ease" });
+  }
+  function balancePulse(up) {
+    balanceEl.classList.remove("pop", "drop");
+    animOnce(balanceEl, up
+      ? [{ transform: "scale(1)" }, { transform: "scale(1.16)", offset: .4 }, { transform: "scale(1)" }]
+      : [{ transform: "scale(1)" }, { transform: "scale(.9) translateY(4px)", offset: .3 }, { transform: "scale(1)" }],
+      { duration: up ? 500 : 600, easing: up ? SPRING : "ease" });
   }
   function say(list, text) {
     if (!text && !cool("say", 900)) return;
@@ -92,175 +150,194 @@
     setTimeout(function () { t.remove(); }, 2300);
   }
 
-  /* ---------- 硬幣盤：把存款排成真的鈔票和硬幣 ---------- */
-  const DENOMS = [1000, 500, 100, 50, 10, 5, 1];
-  let trayOf = -1;
-  function paintTray(total) {
-    if (!tray || total === trayOf) return;
-    trayOf = total;
-    tray.textContent = "";
-    let left = Math.max(0, Math.floor(total) || 0);
-    let shownGroups = 0;
-    DENOMS.forEach(function (d) {
-      const n = Math.floor(left / d);
-      if (!n) return;
-      left -= n * d;
-      const g = document.createElement("span");
-      g.className = "tk" + (d >= 100 ? " bill" : "");
-      g.dataset.d = String(d);
-      g.style.animationDelay = shownGroups * 60 + "ms";
-      const face = document.createElement("i");
-      face.textContent = String(d);
-      g.appendChild(face);
-      if (n > 1) {
-        const times = document.createElement("em");
-        times.textContent = "×" + n;
-        g.appendChild(times);
-      }
-      tray.appendChild(g);
-      shownGroups += 1;
-    });
-  }
-  function hearts(x, y) {
-    if (reduced || !cool("hearts", 450)) return;
-    ["💗", "💕", "💖"].forEach(function (h, i) {
-      const el = document.createElement("span");
-      el.className = "heart";
-      el.textContent = h;
-      el.style.left = x + "px";
-      el.style.top = y + "px";
-      el.style.setProperty("--dx", (i - 1) * 46 + (Math.random() - .5) * 20 + "px");
-      el.style.animationDelay = i * 90 + "ms";
-      document.body.appendChild(el);
-      setTimeout(function () { el.remove(); }, 1300 + i * 90);
-    });
-  }
-  function plusOne(text, bonus) {
-    document.querySelectorAll(".plus").forEach(function (o) { o.remove(); });
-    const r = pigWrap.getBoundingClientRect();
-    const el = document.createElement("div");
-    el.className = "plus" + (bonus ? " bonus" : "");
-    el.textContent = text;
-    el.style.left = r.left + r.width / 2 + "px";
-    el.style.top = r.top + r.height * .25 + "px";
-    document.body.appendChild(el);
-    setTimeout(function () { el.remove(); }, 1300);
-  }
-
-  /* ---------- 數字滾動 ---------- */
-  let rollRaf = 0;
-  function rollTo(target, ms) {
-    cancelAnimationFrame(rollRaf);
-    const from = shown;
-    paintTray(target);
-    if (from === target) { balNum.textContent = String(target); return; }
-    const t0 = performance.now();
-    const dur = ms || Math.min(1400, 400 + Math.abs(target - from) * 12);
-    let lastTick = from;
-    function step(t) {
-      const k = Math.min(1, (t - t0) / dur);
-      const e = 1 - Math.pow(1 - k, 3);
-      const v = Math.round(from + (target - from) * e);
-      balNum.textContent = String(v);
-      if (target > from && v - lastTick >= Math.max(1, Math.round((target - from) / 8))) {
-        lastTick = v;
-        play("tick");
-      }
-      if (k < 1) rollRaf = requestAnimationFrame(step);
-      else shown = target;
+  /* ---------- 特效引擎：單一 canvas、單一 rAF ---------- */
+  const FX = (function () {
+    const ctx2d = fx.getContext("2d");
+    let dpr = 1;
+    let parts = [];
+    let raf = 0;
+    let lastT = 0;
+    const coinImg = new Image();
+    coinImg.src = "./art/coin-gold.png?v=1";
+    const MAX = reduced ? 0 : 160;
+    function size() {
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      fx.width = Math.round(innerWidth * dpr);
+      fx.height = Math.round(innerHeight * dpr);
     }
-    shown = from;
-    rollRaf = requestAnimationFrame(step);
-    retrigger(balanceEl, target > from ? "pop" : "drop");
-    setTimeout(function () { shown = target; }, dur + 20);
-  }
-
-  /* ---------- 彩帶粒子 ---------- */
-  const ctx = fx.getContext("2d");
-  let dpr = 1;
-  let parts = [];
-  let fxRaf = 0;
-  function sizeFx() {
-    const r = Math.min(2, window.devicePixelRatio || 1);
-    fx.width = innerWidth * r;
-    fx.height = innerHeight * r;
-    ctx.setTransform(r, 0, 0, r, 0, 0);
-    dpr = r;
-  }
-  sizeFx();
-  addEventListener("resize", sizeFx);
-  const MAX_PARTS = 180;
-  function confetti(x, y, n, colors) {
-    if (reduced) return;
-    n = Math.min(n, MAX_PARTS);
-    if (parts.length + n > MAX_PARTS) parts.splice(0, parts.length + n - MAX_PARTS);
-    const pal = colors || ["#ff5fa2", "#ffc23d", "#2fd3a0", "#7aa8ff", "#b48cff", "#fff"];
-    for (let i = 0; i < n; i += 1) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 4 + Math.random() * 9;
-      parts.push({
-        x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 6,
-        w: 6 + Math.random() * 7, h: 4 + Math.random() * 5,
-        r: Math.random() * 6, vr: (Math.random() - .5) * .4,
-        c: pal[i % pal.length], life: 70 + Math.random() * 40,
+    size();
+    addEventListener("resize", size);
+    function room(n) {
+      if (parts.length + n > MAX) parts.splice(0, parts.length + n - MAX);
+    }
+    function start() {
+      if (!raf && parts.length) { lastT = performance.now(); raf = requestAnimationFrame(tick); }
+    }
+    function clearAll() {
+      parts = [];
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+      ctx2d.clearRect(0, 0, fx.width, fx.height);
+    }
+    document.addEventListener("visibilitychange", function () { if (document.hidden) clearAll(); });
+    function tick(t) {
+      const dt = Math.min(2.5, (t - lastT) / 16.7) || 1; // 以 60fps 為 1 的步長
+      lastT = t;
+      ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx2d.clearRect(0, 0, innerWidth, innerHeight);
+      const keep = [];
+      for (let i = 0; i < parts.length; i += 1) {
+        const p = parts[i];
+        p.t += dt;
+        let alive = true;
+        if (p.kind === "coin") {
+          const k = Math.min(1, p.t / p.dur);
+          const e = p.ease(k);
+          const x = p.x0 + (p.x1 - p.x0) * e;
+          const y = p.y0 + (p.y1 - p.y0) * e - p.lift * Math.sin(Math.PI * e);
+          const s = p.s0 + (p.s1 - p.s0) * e;
+          ctx2d.globalAlpha = k < .08 ? k / .08 : 1;
+          ctx2d.translate(x, y);
+          ctx2d.rotate(p.rot * e);
+          const w = 44 * s;
+          if (coinImg.complete && coinImg.naturalWidth) ctx2d.drawImage(coinImg, -w / 2, -w / 2, w, w);
+          else { ctx2d.fillStyle = "#ffc94d"; ctx2d.beginPath(); ctx2d.arc(0, 0, w / 2, 0, 6.3); ctx2d.fill(); }
+          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (k >= 1) { alive = false; if (p.onLand) p.onLand(); }
+        } else if (p.kind === "confetti") {
+          p.vy += 0.3 * dt; p.vx *= Math.pow(0.986, dt);
+          p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.life -= dt;
+          const cs = Math.cos(p.r), sn = Math.sin(p.r);
+          ctx2d.globalAlpha = Math.max(0, Math.min(1, p.life / 26));
+          ctx2d.transform(cs, sn, -sn, cs, p.x, p.y);
+          ctx2d.fillStyle = p.c;
+          ctx2d.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2)));
+          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+          alive = p.life > 0 && p.y < innerHeight + 40;
+        } else if (p.kind === "text") {
+          const k = Math.min(1, p.t / p.dur);
+          ctx2d.globalAlpha = k < .15 ? k / .15 : (1 - k);
+          ctx2d.font = "800 " + p.size + "px 'Baloo 2','Huninn',sans-serif";
+          ctx2d.textAlign = "center";
+          ctx2d.lineWidth = 5;
+          ctx2d.strokeStyle = "#fff";
+          const y = p.y - 90 * k;
+          const s = k < .25 ? .5 + 2.4 * k : 1.1 - .1 * k;
+          ctx2d.translate(p.x, y); ctx2d.scale(s, s);
+          ctx2d.strokeText(p.str, 0, 0);
+          ctx2d.fillStyle = p.c;
+          ctx2d.fillText(p.str, 0, 0);
+          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+          alive = k < 1;
+        } else if (p.kind === "emoji") {
+          const k = Math.min(1, p.t / p.dur);
+          ctx2d.globalAlpha = k < .2 ? k / .2 : (1 - k);
+          ctx2d.font = Math.round(p.size * (0.6 + 0.5 * k)) + "px system-ui";
+          ctx2d.textAlign = "center";
+          ctx2d.fillText(p.str, p.x + p.dx * k, p.y - 110 * k);
+          alive = k < 1;
+        }
+        if (alive) keep.push(p);
+      }
+      ctx2d.globalAlpha = 1;
+      parts = keep;
+      raf = parts.length ? requestAnimationFrame(tick) : 0;
+      if (!parts.length) { ctx2d.setTransform(1, 0, 0, 1, 0, 0); ctx2d.clearRect(0, 0, fx.width, fx.height); }
+    }
+    function flyCoins(fromEl, count, onEach) {
+      const n = reduced ? 1 : Math.max(3, Math.min(7, count));
+      return new Promise(function (resolve) {
+        if (reduced) { if (onEach) onEach(1, 1); resolve(); return; }
+        const a = fromEl.getBoundingClientRect();
+        const b = pigWrap.getBoundingClientRect();
+        const tx = b.left + b.width * .5;
+        const ty = b.top + b.height * .35;
+        let landed = 0;
+        room(n);
+        for (let i = 0; i < n; i += 1) {
+          parts.push({
+            kind: "coin", t: -i * 5.2, dur: 42,
+            x0: a.left + a.width * (0.2 + Math.random() * 0.6), y0: a.top + a.height / 2,
+            x1: tx + (Math.random() - .5) * 24, y1: ty,
+            lift: 110 + Math.random() * 70,
+            s0: .65, s1: .5, rot: 5 + Math.random() * 3,
+            ease: function (k) { return k * k * (3 - 2 * k); },
+            onLand: function () {
+              landed += 1;
+              play("coin", 0.95 + landed * 0.03);
+              buzz(12);
+              pigEat();
+              if (onEach) onEach(landed, n);
+              if (landed === n) resolve();
+            },
+          });
+        }
+        start();
       });
     }
-    if (!fxRaf) fxRaf = requestAnimationFrame(tickFx);
-  }
-  function tickFx() {
-    ctx.clearRect(0, 0, innerWidth, innerHeight);
-    parts = parts.filter(function (p) { return p.life > 0 && p.y < innerHeight + 40; });
-    parts.forEach(function (p) {
-      p.vy += 0.32; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life -= 1;
-      const cs = Math.cos(p.r), sn = Math.sin(p.r);
-      ctx.globalAlpha = Math.min(1, p.life / 30);
-      ctx.setTransform(dpr * cs, dpr * sn, -dpr * sn, dpr * cs, dpr * p.x, dpr * p.y);
-      ctx.fillStyle = p.c;
-      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2)));
-    });
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalAlpha = 1;
-    fxRaf = parts.length ? requestAnimationFrame(tickFx) : 0;
-  }
+    function confetti(x, y, n, colors) {
+      if (reduced) return;
+      n = Math.min(n, 110);
+      room(n);
+      const pal = colors || ["#ff8d64", "#ffc94d", "#9bc96b", "#7aa8ff", "#ff8fb8", "#fff"];
+      for (let i = 0; i < n; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 4 + Math.random() * 8;
+        parts.push({
+          kind: "confetti", t: 0,
+          x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 6,
+          w: 6 + Math.random() * 6, h: 4 + Math.random() * 5,
+          r: Math.random() * 6, vr: (Math.random() - .5) * .4,
+          c: pal[i % pal.length], life: 65 + Math.random() * 35,
+        });
+      }
+      start();
+    }
+    function floatText(x, y, str, color) {
+      if (reduced) return;
+      room(1);
+      parts.push({ kind: "text", t: 0, dur: 68, x: x, y: y, str: str, size: 42, c: color || "#ff9d00" });
+      start();
+    }
+    function hearts(x, y) {
+      if (reduced || !cool("hearts", 450)) return;
+      room(3);
+      ["💗", "💕", "💖"].forEach(function (h, i) {
+        parts.push({ kind: "emoji", t: -i * 5, dur: 58, x: x, y: y, dx: (i - 1) * 46, str: h, size: 26 });
+      });
+      start();
+    }
+    return { flyCoins: flyCoins, confetti: confetti, floatText: floatText, hearts: hearts, clearAll: clearAll };
+  })();
 
-  /* ---------- 金幣飛進小豬 ---------- */
   function center(el) {
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
-  function flyCoins(fromEl, count, onEach) {
-    const a = center(fromEl);
-    const pr = pigWrap.getBoundingClientRect();
-    const b = { x: pr.left + pr.width * 0.5, y: pr.top + pr.height * 0.3 };
-    const n = reduced ? 1 : Math.max(3, Math.min(8, count));
-    return new Promise(function (resolve) {
-      let landed = 0;
-      for (let i = 0; i < n; i += 1) {
-        setTimeout(function () {
-          const c = document.createElement("img");
-          c.src = "./icons/coin.png";
-          c.className = "flycoin";
-          c.alt = "";
-          document.body.appendChild(c);
-          const sx = a.x + (Math.random() - .5) * 120;
-          const lift = 120 + Math.random() * 80;
-          const anim = c.animate([
-            { transform: "translate(" + (sx - 22) + "px," + (a.y - 22) + "px) scale(.6) rotate(0deg)", opacity: 0 },
-            { transform: "translate(" + ((sx + b.x) / 2 - 22) + "px," + (Math.min(a.y, b.y) - lift - 22) + "px) scale(1.2) rotate(200deg)", opacity: 1, offset: .5 },
-            { transform: "translate(" + (b.x - 22) + "px," + (b.y - 22) + "px) scale(.5) rotate(400deg)", opacity: 1 },
-          ], { duration: 720, easing: "cubic-bezier(.5,0,.6,1)" });
-          anim.onfinish = function () {
-            c.remove();
-            landed += 1;
-            play("coin");
-            buzz(12);
-            retrigger(pig, "eat");
-            if (onEach) onEach(landed, n);
-            if (landed === n) resolve();
-          };
-        }, i * 90);
+
+  /* ---------- 數字滾動（節流：至少每 40ms 才改一次字） ---------- */
+  let rollRaf = 0;
+  function rollTo(target, ms) {
+    cancelAnimationFrame(rollRaf);
+    const from = shown;
+    if (from === target) { balNum.textContent = String(target); return; }
+    const t0 = performance.now();
+    const dur = ms || Math.min(1300, 400 + Math.abs(target - from) * 10);
+    let lastPaint = 0;
+    function step(t) {
+      const k = Math.min(1, (t - t0) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      if (t - lastPaint >= 40 || k >= 1) {
+        lastPaint = t;
+        balNum.textContent = String(Math.round(from + (target - from) * e));
+        if (k < 1 && target > from) play("tick", 1 + e * .3);
       }
-    });
+      if (k < 1) rollRaf = requestAnimationFrame(step);
+      else { shown = target; rollRaf = 0; }
+    }
+    rollRaf = requestAnimationFrame(step);
+    balancePulse(target > from);
+    shown = target;
   }
 
   /* ---------- 抽屜 ---------- */
@@ -329,7 +406,7 @@
       b.type = "button";
       b.className = "key" + (k === "del" || k === "C" ? " fn" : "");
       if (!k) { b.style.visibility = "hidden"; pad.appendChild(b); return; }
-      b.textContent = k === "del" ? "⌫" : k;
+      b.textContent = k === "del" ? "⌫" : k === "C" ? "重來" : k;
       if (k === "del") b.setAttribute("aria-label", "刪除");
       b.addEventListener("click", function () {
         buzz(6);
@@ -360,7 +437,11 @@
       if (msg) {
         hint.textContent = msg;
         hint.classList.add("bad");
-        retrigger(dots, "bad");
+        dots.classList.remove("bad");
+        animOnce(dots, [
+          { transform: "translateX(0)" }, { transform: "translateX(-10px)" }, { transform: "translateX(9px)" },
+          { transform: "translateX(-6px)" }, { transform: "translateX(0)" },
+        ], { duration: 400, easing: "ease" });
         buzz([30, 40, 30]);
       }
     }
@@ -401,13 +482,11 @@
     claimBtn.hidden = false;
     const bonus = !!first.is_bonus;
     claimBtn.classList.toggle("bonus", bonus);
-    claimText.textContent = bonus
-      ? "打開 " + first.amount + " 元獎金"
-      : "領取 " + first.amount + " 元";
+    claimText.textContent = bonus ? "開禮物" : "領錢";
+    claimAmt.textContent = String(first.amount);
+    if (perkAmt) perkAmt.textContent = String(first.amount);
     claimCount.hidden = q.length < 2;
     claimCount.textContent = String(q.length);
-    claimBtn.querySelector("img").src = bonus ? "./icons/coin.png" : "./icons/coin.png";
-    claimBtn.dataset.icon = bonus ? "gift" : "coin";
   }
   function startClock() {
     stopClock();
@@ -417,7 +496,7 @@
     const origin = Date.now();
     function tick() {
       let left = Math.max(0, next - (serverNow + Date.now() - origin));
-      if (left <= 0) { stopClock(); load(); return; }
+      if (left <= 0) { stopClock(); load().then(function (s) { if (s) rollTo(s.total); }); return; }
       left = Math.floor(left / 1000);
       const h = Math.floor(left / 3600), m = Math.floor(left / 60) % 60, s = left % 60;
       waitClock.textContent = [h, m, s].map(function (n) { return String(n).padStart(2, "0"); }).join(":");
@@ -444,18 +523,21 @@
 
   /* ---------- 領錢 ---------- */
   async function claim() {
-    if (claiming) return;
+    if (claiming || busy) return;
     const next = queue()[0];
     if (!next) return;
+    if (!cool("claim", 400)) return;
     claiming = true;
+    claimBtn.disabled = true;
+    document.body.classList.add("celebrating");
     buzz(15);
     const body = next.id ? { grant_id: next.id } : { period_key: next.period_key };
     const req = post("/api/claim", body);
-    const flight = flyCoins(claimBtn, Math.ceil(next.amount / 5));
+    const flight = FX.flyCoins(claimBtn, Math.ceil(next.amount / 5));
     try {
       const [x] = await Promise.all([req, flight]);
       if (!x.res || !x.res.ok) {
-        retrigger(pig, "sad");
+        pigSad();
         toast("哎呀", msgOf(x, "等一下再試"));
         await load();
         rollTo(snapshot ? snapshot.total : shown);
@@ -463,14 +545,17 @@
       }
       await load();
       rollTo(snapshot.total);
-      retrigger(pig, "jiggle");
+      pigJiggle();
       const c = center(pigWrap);
-      confetti(c.x, c.y - 40, next.is_bonus ? 140 : 70);
+      FX.confetti(c.x, c.y - 40, next.is_bonus ? 110 : 60);
+      FX.floatText(c.x, c.y - 60, "+" + next.amount, next.is_bonus ? "#8b5cff" : "#ff9d00");
       say(SAY_HAPPY);
-      plusOne("+" + next.amount, !!next.is_bonus);
-      if (next.is_bonus) toast("🎁 " + next.amount + " 元獎金", next.note || "特別獎金");
+      if (next.is_bonus) toast("🎁 " + next.amount + " 元禮物", next.note || "特別獎金");
     } finally {
       claiming = false;
+      claimBtn.disabled = false;
+      document.body.classList.remove("celebrating");
+      lastRun.claim = performance.now();
     }
   }
 
@@ -483,7 +568,7 @@
     let poll = 0;
     let linkTimer = 0;
     const total = snapshot.total || 0;
-    openSheet("要花多少？", function (body) {
+    openSheet("花多少？", function (body) {
       const amt = document.createElement("p");
       amt.className = "amount";
       amt.innerHTML = '<span>0</span><small>元</small>';
@@ -495,7 +580,7 @@
       const go = document.createElement("button");
       go.type = "button";
       go.className = "go";
-      go.textContent = "請爸媽確認";
+      go.textContent = "給爸媽掃";
       go.disabled = true;
       function paint() {
         const n = Number(digits) || 0;
@@ -503,7 +588,7 @@
         const over = n > total;
         if (over) {
           if (!amt.classList.contains("over")) buzz([20, 30, 20]);
-          retrigger(amt, "over");
+          amt.classList.add("over");
         } else amt.classList.remove("over");
         hint.textContent = over ? "小豬裡只有 " + total + " 元喔" : "小豬裡有 " + total + " 元";
         hint.classList.toggle("bad", over);
@@ -531,7 +616,7 @@
           if (!x.res || !x.res.ok || !x.j) {
             hint.textContent = msgOf(x, "還不能消費，等一下再試");
             hint.classList.add("bad");
-            go.textContent = "請爸媽確認";
+            go.textContent = "給爸媽掃";
             go.disabled = false;
             return;
           }
@@ -558,13 +643,13 @@
     });
 
     function showQr(body, res, n) {
-      setSheetTitle("給爸媽掃一下");
+      setSheetTitle("給爸媽掃");
       body.innerHTML = "";
       const box = document.createElement("div");
       box.className = "qr-box";
       const img = document.createElement("img");
       img.alt = "消費 QR";
-      const link = res.qr_url || ("https://weslie4436.github.io/piggybank/exchange.html?v=9&x=" + encodeURIComponent(res.token));
+      const link = res.qr_url || ("https://weslie4436.github.io/piggybank/exchange.html?v=10&x=" + encodeURIComponent(res.token));
       const qr = window.qrcode(0, "M");
       qr.addData(link);
       qr.make();
@@ -583,14 +668,14 @@
         const up = !window.PiggyCloud || window.PiggyCloud.live() > 0;
         w.classList.toggle("off", !up);
         w.innerHTML = up
-          ? '等爸媽同意 <span class="dots3"><i></i><i></i><i></i></span>'
+          ? '等爸媽按同意 <span class="dots3"><i></i><i></i><i></i></span>'
           : "連線中…請確認有網路";
       }
       paintLink();
       linkTimer = setInterval(paintLink, 1500);
       const note = document.createElement("p");
       note.className = "qr-note";
-      note.textContent = "還沒扣錢，關掉就取消";
+      note.textContent = "還沒扣錢，關掉就不算";
       body.appendChild(note);
       poll = setInterval(async function () {
         const x = await api("/api/exchange/status?id=" + encodeURIComponent(res.id), { timeout: 8000 });
@@ -600,8 +685,8 @@
           closeSheet();
           await load();
           rollTo(snapshot.total);
-          retrigger(pig, "jiggle");
-          confetti(innerWidth / 2, innerHeight * .35, 120);
+          pigJiggle();
+          FX.confetti(innerWidth / 2, innerHeight * .35, 90);
           play("coin");
           buzz([20, 40, 60]);
           toast("買到了！", "花了 " + n + " 元，還有 " + snapshot.total + " 元");
@@ -618,7 +703,7 @@
 
   /* ---------- 紀錄 ---------- */
   async function openLedger() {
-    openSheet("存錢紀錄", function (body) {
+    openSheet("存錢日記", function (body) {
       body.innerHTML = '<p class="empty">讀取中…</p>';
       api("/api/ledger?limit=50", { timeout: 15000 }).then(function (x) {
         const rows = (x && x.j) || [];
@@ -634,14 +719,15 @@
           row.style.animationDelay = Math.min(i, 12) * 35 + "ms";
           const ic = document.createElement("span");
           ic.className = "ic " + (out ? "out" : bonus ? "bonus" : "in");
-          ic.textContent = out ? "🛍️" : bonus ? "🎁" : "🪙";
+          if (out || bonus) ic.textContent = out ? "🛍️" : "🎁";
+          else ic.innerHTML = '<img src="./art/coin-gold.png?v=1" alt="" style="width:28px;height:28px"/>';
           const tx = document.createElement("div");
           tx.className = "tx";
           const b = document.createElement("b");
           b.textContent = r.note || (out ? "消費" : "零用錢");
           const s = document.createElement("small");
           const d = new Date(r.created_at);
-          s.textContent = isNaN(d) ? "" : d.toLocaleString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) + (typeof r.balance_after === "number" ? " · 餘 " + r.balance_after : "");
+          s.textContent = isNaN(d) ? "" : d.toLocaleString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) + (typeof r.balance_after === "number" ? " · 剩 " + r.balance_after : "");
           tx.appendChild(b); tx.appendChild(s);
           const amt = document.createElement("span");
           amt.className = "amt " + (out ? "minus" : "plus");
@@ -674,7 +760,7 @@
       const m = document.createElement("div");
       m.className = "menu";
       m.appendChild(item("🎁", "發額外獎金", "孩子打開時會有特別慶祝", openGrant));
-      m.appendChild(item("🪙", "每天零用錢", "目前每天 " + ((parentRule && parentRule.amount) || 30) + " 元", openAllowance));
+      m.appendChild(item("💰", "每天零用錢", "目前每天 " + ((parentRule && parentRule.amount) || 30) + " 元", openAllowance));
       const state = window.PiggyLocal && window.PiggyLocal.cloud ? window.PiggyLocal.cloud() : "off";
       const note = document.createElement("div");
       note.className = "menu-note" + (state === "waiting" ? " wait" : "");
@@ -789,15 +875,16 @@
   /* ---------- 小豬互動 ---------- */
   let pokeAt = 0;
   pig.addEventListener("click", function () {
+    if (claiming) return;
     if (queue()[0] && !$("sheet-mask")) { claim(); return; }
     if (!cool("poke", 350)) return;
-    retrigger(pig, "jiggle");
+    pigJiggle();
     buzz(10);
     play("tick");
     if (Date.now() - pokeAt > 1500) say(SAY_POKE);
     pokeAt = Date.now();
     const c = center(pigWrap);
-    hearts(c.x, c.y - 30);
+    FX.hearts(c.x, c.y - 30);
   });
   function guardOpen(fn) {
     return function () {
@@ -863,7 +950,7 @@
       paintCloud();
       const hour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Taipei", hour: "numeric", hour12: false })) % 24;
       const hi = hour < 5 ? "還沒睡呀" : hour < 11 ? "早安" : hour < 18 ? "午安" : "晚安";
-      setTimeout(function () { retrigger(pig, "jiggle"); say(null, hi + "，" + (s.display_name || "") + "！"); }, 300);
+      setTimeout(function () { pigJiggle(); say(null, hi + "，" + (s.display_name || "") + "！"); }, 300);
     } catch (e) {
       status.textContent = "連不上小豬銀行，等一下再試";
     }
