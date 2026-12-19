@@ -13,10 +13,10 @@
 
 - 唯一使用者入口是 GitHub Pages；桌機、iPad、iPhone 共用同一網址。
 
-### 雲端帳本（2026-12-19 起的目標架構；使用者要求「帳要精準無誤」）
+### 雲端帳本（2026-12-19 起上線；使用者要求「帳要精準無誤」）
 
 - **帳本正本在雲端**：`cloud/worker/`（Cloudflare Worker＋一個 Durable Object＋它內建的 SQLite）。規則在 `core.mjs`，驗算與寫入在 `store.mjs`，對外入口在 `index.mjs`。裝置只顯示，不存帳、不自己算餘額。
-- 開關是 `web/config.js` 的 `PIGGY_LEDGER.origin`：填了雲端網址，三個頁面就只載入 `web/vault-remote.js`；**空字串＝還沒部署，沿用下面的舊做法**。部署要使用者先在這台登入一次 Cloudflare（`npx wrangler login`），之後 `npx wrangler deploy -c cloud/worker/wrangler.jsonc`，再把網址填進 `config.js` 推上 Pages。
+- 開關是 `web/config.js` 的 `PIGGY_LEDGER.origin`：填了雲端網址，三個頁面就只載入 `web/vault-remote.js`；空字串＝退回下面的舊做法。**2026-12-19 已啟用**：`https://piggybank-ledger.piggybank-vault.workers.dev`（這台的 wrangler 已登入使用者的 Cloudflare）。重新部署：`npx wrangler deploy -c cloud/worker/wrangler.jsonc`。要在真的 Cloudflare 上測又不碰正式帳本：加 `--name piggybank-ledger-staging` 部署一份，用 `PIGGY_LEDGER_ORIGIN` 跑 e2e，測完 `wrangler delete --name piggybank-ledger-staging --force`。
 - 雲端的硬保證（改 `store.mjs` 前先讀檔頭）：帳本表只能新增（資料庫觸發器擋 UPDATE／DELETE）；每次寫入前驗算（舊帳不變、新帳加總＝餘額變化、`balance_after` 對得上、餘額不為負），不過就整筆作廢；一個請求一個交易；寫入帶 `X-Op-Id`，重送只做一次；時間一律用伺服器的。
 - 搬家：`vault-remote.js` 第一次開啟時把這台 IndexedDB（`piggybank-local`）或中繼站備份裡的帳本送到 `/api/migrate`。雲端還沒動過帳時，較新的那份會整本換上（舊的一代留在資料庫）；動過之後只留底不覆蓋（`imports` 表，`/api/audit` 看得到 `conflict`）。全部裝置搬完後把 `wrangler.jsonc` 的 `MIGRATION_OPEN` 改成 `"0"`。
 - 家長手機的 `exchange.html` 直接問雲端帳本核准，孩子的畫面不必停在 QR。
@@ -24,7 +24,7 @@
 - 測試：`node --test cloud/worker/test/store.test.mjs`；整個流程的無頭瀏覽器測試見 `cloud/worker/test/e2e.mjs` 檔頭。
 - `tools/rescue_relay.mjs`：把中繼站上的加密備份讀下來存進 `data/rescue/`（只讀）。
 
-### 舊做法（`PIGGY_LEDGER.origin` 為空時仍在跑）
+### 舊做法（已停用；`PIGGY_LEDGER.origin` 為空時才會跑）
 
 - Pages 只放靜態門面。**帳本跑在孩子的裝置上**（`web/vault-local.js`＋IndexedDB，開頁立刻可用），每次變動後由 `web/cloud.js` 用入口鑰匙加密，自動備份到 `config.js` 裡 `PIGGY_CLOUD.relays` 列的公開中繼站。Safari 被清掉或換裝置，用同一個 `?k=` 連結就會自動拿回來。不需要任何帳號、權杖，也不需要家裡電腦開著。
 - 家長手機掃 QR 開的 `exchange.html` **不存任何帳**：它透過 `cloud.js` 的核准通道把密碼與備註送到孩子的裝置，由孩子裝置上的帳本驗證、記帳、回覆。所以核准時孩子的畫面要停在 QR 上、兩台都要有網路。
