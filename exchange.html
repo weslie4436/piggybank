@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="./kid.css?v=4"/>
-<script src="./config.js?v=1795530000"></script>
+<script src="./config.js?v=1797700000"></script>
 </head>
 <body>
 <div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
@@ -56,8 +56,16 @@
   </div>
 </div>
 <script src="./gate.js?v=5"></script>
-<script src="./vendor/schnorr.js?v=1"></script>
-<script src="./cloud.js?v=1"></script>
-<script src="./exchange.js?v=8"></script>
+<script>
+// 帳本在雲端時，家長手機直接問雲端帳本；還沒設定時走舊的裝置對裝置通道。
+(function () {
+  var remote = !!(window.PIGGY_LEDGER && window.PIGGY_LEDGER.origin);
+  var list = remote
+    ? ["./vault-remote.js?v=1"]
+    : ["./vendor/schnorr.js?v=1", "./cloud.js?v=1"];
+  list.push("./exchange.js?v=9");
+  list.forEach(function (src) { document.write('<script src="' + src + '"><\/script>'); });
+})();
+</script>
 </body>
 </html>

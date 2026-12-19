@@ -20,6 +20,11 @@ window.PIGGY_CLOUD = {
   backupUrl: "https://raw.githubusercontent.com/weslie4436/piggybank-data/main/backup/",
   pages: "https://weslie4436.github.io/piggybank"
 };
+// 雲端帳本（cloud/worker，Cloudflare）。填了網址，帳本正本就在雲端：
+// 裝置只負責顯示，第一次開啟會把這台的舊帳本自動搬上去。空字串＝維持舊做法。
+window.PIGGY_LEDGER = {
+  origin: ""
+};
 window.FAMIGATE_CONFIG = {
   appId: "piggybank",
   viewKeyStorage: "piggybank.viewKey",

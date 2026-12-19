@@ -89,11 +89,24 @@
     window.setTimeout(function () { input.focus(); }, 50);
   }
 
+  // 帳本在雲端：家長手機直接問雲端帳本，孩子的裝置不用停在 QR 畫面也能核准。
+  // 還沒接上雲端帳本的舊設定，仍走原本的裝置對裝置通道。
   function tunnel(req, timeoutMs) {
+    if (window.PiggyRemote) {
+      const body = req.path === "approve"
+        ? { x: token, pin: req.pin, parent_note: req.note }
+        : { x: token };
+      return window.PiggyRemote.call("/api/exchange/" + req.path, "", {
+        method: "POST",
+        body: body,
+        timeout: timeoutMs,
+      });
+    }
     return window.PiggyCloud.call(token, req, timeoutMs).then(function (r) {
       return { res: { ok: r.status >= 200 && r.status < 300, status: r.status }, j: r.j };
     });
   }
+  const REMOTE = !!window.PiggyRemote;
 
   async function resolve() {
     token = new URLSearchParams(location.search).get("x") || "";
@@ -102,17 +115,16 @@
       if (padEl) padEl.classList.add("is-off");
       return;
     }
-    // 帳本在孩子的裝置上；這支手機只是把請求透過雲端通道送過去。
     let x = null;
     for (let i = 0; i < 4 && !x; i += 1) {
       try {
         x = await tunnel({ path: "resolve" }, 9000);
       } catch (err) {
-        if (statusEl) statusEl.textContent = "連線中…請讓孩子的畫面停在 QR 碼";
+        if (statusEl) statusEl.textContent = REMOTE ? "連線中…" : "連線中…請讓孩子的畫面停在 QR 碼";
       }
     }
     if (!x) {
-      if (statusEl) statusEl.textContent = "連不上孩子的裝置";
+      if (statusEl) statusEl.textContent = REMOTE ? "連不上小豬銀行" : "連不上孩子的裝置";
       if (hey) hey.textContent = "請重掃一次";
       if (padEl) padEl.classList.add("is-off");
       return;

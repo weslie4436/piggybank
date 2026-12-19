@@ -25,7 +25,7 @@
 <link rel="stylesheet" href="./app.css?v=4"/>
 <link rel="stylesheet" href="./piggy.css?v=27"/>
 <link rel="preload" href="./icons/coin-sheet.png" as="image"/>
-<script src="./config.js?v=1795530000"></script>
+<script src="./config.js?v=1797700000"></script>
 <script>
 (function () {
   var q = new URLSearchParams(location.search).get("k") || "";
@@ -71,9 +71,17 @@
   </div>
 </div>
 <script src="./gate.js?v=5"></script>
-<script src="./vendor/schnorr.js?v=1"></script>
-<script src="./cloud.js?v=1"></script>
-<script src="./vault-local.js?v=9"></script>
-<script src="./door.js?v=47"></script>
+<script>
+// 帳本正本在雲端（config.js 的 PIGGY_LEDGER.origin）時只載入薄薄的連線層；
+// 還沒設定時維持舊做法（帳本在這台＋加密備份）。
+(function () {
+  var remote = !!(window.PIGGY_LEDGER && window.PIGGY_LEDGER.origin);
+  var list = remote
+    ? ["./vault-remote.js?v=1"]
+    : ["./vendor/schnorr.js?v=1", "./cloud.js?v=1", "./vault-local.js?v=9"];
+  list.push("./door.js?v=47");
+  list.forEach(function (src) { document.write('<script src="' + src + '"><\/script>'); });
+})();
+</script>
 </body>
 </html>
