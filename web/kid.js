@@ -665,7 +665,9 @@
       body.appendChild(w);
       // 爸媽的手機要透過網路找到這台；沒連上就先講清楚
       function paintLink() {
-        const up = !window.PiggyCloud || window.PiggyCloud.live() > 0;
+        const up = window.PiggyRemote
+          ? navigator.onLine !== false
+          : (!window.PiggyCloud || window.PiggyCloud.live() > 0);
         w.classList.toggle("off", !up);
         w.innerHTML = up
           ? '等爸媽按同意 <span class="dots3"><i></i><i></i><i></i></span>'
@@ -764,9 +766,13 @@
       const state = window.PiggyLocal && window.PiggyLocal.cloud ? window.PiggyLocal.cloud() : "off";
       const note = document.createElement("div");
       note.className = "menu-note" + (state === "waiting" ? " wait" : "");
-      note.textContent = state === "waiting"
-        ? "☁️ 雲端備份：等網路中，連上會自動補存"
-        : "☁️ 雲端備份：自動進行，換裝置用同一個連結就能拿回來";
+      note.textContent = window.PiggyRemote
+        ? (state === "waiting"
+          ? "☁️ 連不上雲端帳本：現在只能看，連上網路才能領錢和消費"
+          : "☁️ 帳本存在雲端：換裝置用同一個連結就能看到同一本帳")
+        : (state === "waiting"
+          ? "☁️ 雲端備份：等網路中，連上會自動補存"
+          : "☁️ 雲端備份：自動進行，換裝置用同一個連結就能拿回來");
       m.appendChild(note);
       body.appendChild(m);
     });
@@ -910,7 +916,9 @@
     if (!cloudDot || !window.PiggyLocal || !window.PiggyLocal.cloud) return;
     const state = window.PiggyLocal.cloud();
     cloudDot.dataset.state = state;
-    cloudDot.setAttribute("aria-label", state === "saved" ? "雲端備份完成" : state === "waiting" ? "等網路中，稍後自動備份" : "雲端備份");
+    cloudDot.setAttribute("aria-label", window.PiggyRemote
+      ? (state === "waiting" ? "連不上雲端帳本" : "雲端帳本")
+      : (state === "saved" ? "雲端備份完成" : state === "waiting" ? "等網路中，稍後自動備份" : "雲端備份"));
   }
   window.addEventListener("piggy:cloud", function (e) {
     paintCloud();

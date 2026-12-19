@@ -198,7 +198,7 @@ test("v2 index.html has pig, balance, claim, spend, ledger, parent lock", () => 
   for (const id of ["pig", "balance", "claim", "wait-card", "spend", "ledger-btn", "parent-btn", "fx"]) {
     assert.match(html, new RegExp('id="' + id + '"'), id);
   }
-  assert.match(html, /icons\/pig\.png/);
+  assert.match(html, /art\/pig-idle\.png/);
   assert.match(html, /kid\.js\?v=\d+/);
   assert.match(html, /vault-local\.js/);
 });
@@ -250,4 +250,31 @@ test("a child who restarts a purchase is not stuck behind the old one", () => {
   const vault = read("vault-local.js");
   assert.match(vault, /stale\.status = "cancelled"/);
   assert.match(vault, /exchange\.html\?v=9&x=/);
+});
+
+// 雲端帳本（cloud/worker）：config.js 填了 PIGGY_LEDGER.origin 才啟用
+test("with a cloud ledger configured the device keeps no ledger of its own", () => {
+  const remote = read("vault-remote.js");
+  const config = read("config.js");
+  assert.match(config, /window\.PIGGY_LEDGER = \{/);
+  for (const page of ["index.html", "hey.html", "exchange.html"]) {
+    const html = read(page);
+    assert.match(html, /PIGGY_LEDGER\.origin/, page);
+    assert.match(html, /vault-remote\.js\?v=\d+/, page);
+  }
+  // 鑰匙走 Authorization，不進網址；寫入帶操作編號；這台不再寫帳本
+  assert.match(remote, /headers\.Authorization = "Bearer " \+ key/);
+  assert.match(remote, /"X-Op-Id": opId\(\)/);
+  assert.doesNotMatch(remote, /[?&]k=/);
+  assert.doesNotMatch(remote, /readwrite|\.put\(/);
+  assert.doesNotMatch(remote, /balance_after|pig\.value|totalOf/);
+  // 舊帳本只讀一次，搬上雲端
+  assert.match(remote, /\/api\/migrate/);
+  assert.match(remote, /piggybank-local/);
+});
+
+test("with a cloud ledger the parent phone talks to it directly", () => {
+  const js = read("exchange.js");
+  assert.match(js, /PiggyRemote\.call\("\/api\/exchange\/" \+ req\.path/);
+  assert.match(js, /parent_note: req\.note/);
 });

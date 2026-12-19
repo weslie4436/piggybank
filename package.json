@@ -1,0 +1,7 @@
+{
+  "name": "piggybank-vault",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.166.0"
+  }
+}

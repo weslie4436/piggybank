@@ -25,7 +25,7 @@
 <link rel="preload" as="image" href="./art/pig-idle.png?v=1"/>
 <link rel="preload" as="image" href="./art/bg-meadow.jpg?v=1"/>
 <link rel="stylesheet" href="./kid.css?v=4"/>
-<script src="./config.js?v=1795530000"></script>
+<script src="./config.js?v=1797700000"></script>
 <script>
 (function () {
   var KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
@@ -113,9 +113,17 @@
 <canvas class="fx" id="fx" aria-hidden="true"></canvas>
 <script src="./gate.js?v=5"></script>
 <script src="./qrcode.js?v=1"></script>
-<script src="./vendor/schnorr.js?v=1"></script>
-<script src="./cloud.js?v=1"></script>
-<script src="./vault-local.js?v=9"></script>
-<script src="./kid.js?v=5"></script>
+<script>
+// 帳本正本在雲端（config.js 的 PIGGY_LEDGER.origin）時只載入薄薄的連線層；
+// 還沒設定時維持舊做法（帳本在這台＋加密備份）。
+(function () {
+  var remote = !!(window.PIGGY_LEDGER && window.PIGGY_LEDGER.origin);
+  var list = remote
+    ? ["./vault-remote.js?v=1"]
+    : ["./vendor/schnorr.js?v=1", "./cloud.js?v=1", "./vault-local.js?v=9"];
+  list.push("./kid.js?v=6");
+  list.forEach(function (src) { document.write('<script src="' + src + '"><\/script>'); });
+})();
+</script>
 </body>
 </html>

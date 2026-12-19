@@ -9,3 +9,7 @@ __pycache__/
 web/config.local.js
 logs/
 *.egg-info/
+node_modules/
+.wrangler/
+.dev.vars
+uv.lock

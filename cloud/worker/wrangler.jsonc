@@ -1,0 +1,24 @@
+{
+  // 小豬銀行雲端帳本。部署：在專案根目錄執行 npx wrangler deploy -c cloud/worker/wrangler.jsonc
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "piggybank-ledger",
+  "main": "index.mjs",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    "PAGES_BASE": "https://weslie4436.github.io/piggybank",
+    "ALLOWED_ORIGINS": "https://weslie4436.github.io",
+    // 邀請連結的指紋（不是鑰匙本身）
+    "INVITE_TOKEN_HASH": "dae1947028c2da759187bb198a5362b6bf45a1ce37aa1ce00ca72e518c001c2f",
+    // 搬家期間開著；所有裝置都搬完後改成 "0"
+    "MIGRATION_OPEN": "1",
+    // 家長核准頁的快取版號，改 exchange.html 相關檔時一起加
+    "EXCHANGE_PAGE_VERSION": "11"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "LEDGER", "class_name": "PiggyLedger" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PiggyLedger"] }]
+}
