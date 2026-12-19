@@ -23,7 +23,7 @@ window.PIGGY_CLOUD = {
 // 雲端帳本（cloud/worker，Cloudflare）。填了網址，帳本正本就在雲端：
 // 裝置只負責顯示，第一次開啟會把這台的舊帳本自動搬上去。空字串＝維持舊做法。
 window.PIGGY_LEDGER = {
-  origin: ""
+  origin: "https://piggybank-ledger.piggybank-vault.workers.dev"
 };
 window.FAMIGATE_CONFIG = {
   appId: "piggybank",
