@@ -2,6 +2,41 @@
 <html lang="zh-Hant" data-theme="melody">
 <head>
 <meta charset="utf-8"/>
+<!-- auto-update：開著的舊頁自己換新版（比對網站發布時間，不用手動改版號） -->
+<script>
+(function () {
+  var mine = Date.parse(document.lastModified), KEY = "autoUpdated:" + location.pathname, asking = false;
+  function shown(el) {
+    var r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 1 && r.height > 1 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth &&
+      s.visibility !== "hidden" && s.opacity !== "0";
+  }
+  function busy() { // 正在看、聽、打字、看書或開著小視窗時不換
+    var a = document.activeElement, i, list;
+    if (window.APP_BUSY && window.APP_BUSY()) return true;
+    if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return true;
+    list = document.querySelectorAll("video,audio");
+    for (i = 0; i < list.length; i++) if (!list[i].paused && !list[i].ended) return true;
+    list = document.querySelectorAll('iframe,dialog[open],[role="dialog"],#reader');
+    for (i = 0; i < list.length; i++) if (shown(list[i])) return true;
+    return false;
+  }
+  function check() {
+    if (asking || document.visibilityState !== "visible" || busy()) return;
+    asking = true;
+    fetch(location.pathname, { method: "HEAD", cache: "no-store" }).then(function (r) {
+      var stamp = Date.parse(r.headers.get("last-modified"));
+      if (!(stamp > mine + 1000) || busy() || sessionStorage.getItem(KEY) === String(stamp)) return; // 同一版只試一次
+      sessionStorage.setItem(KEY, String(stamp));
+      var u = new URL(location.href);
+      u.searchParams.set("_v", stamp); // ?k= 與 #k= 鑰匙保留
+      location.replace(u.href);
+    }).catch(function () {}).then(function () { asking = false; });
+  }
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("pageshow", check);
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/>
 <script>
 (function () {
